@@ -22,16 +22,19 @@ scoped re-review. Five rounds maximum per task:
 
 **Rounds 1-3 — resume the original implementer.** Send it the open findings
 verbatim. Its context is intact: it knows the task, the code, and its own
-choices. If your harness cannot send another message to a live subagent,
-dispatch a fresh implementer carrying the brief path, the report-file path,
-and the findings — the report file is the persistent memory either way.
+choices. If the implementer was a headless peer worker dispatched via
+`<plugin-root>/scripts/dispatch-worker.sh` (run by its absolute path, from the
+working tree you're executing in) — or your harness cannot send another message
+to a live subagent — re-dispatch carrying the brief path, the report-file path,
+and the findings (the report file is the persistent memory either way).
 
-**Rounds 4-5 — dispatch a fresh implementer on a more capable model** (per
-SKILL.md's Model Selection), with the brief path, the report-file path, the open
-findings, and this framing: "A prior implementer attempted this task
-[N] times; you own it now. Read the report file for what was tried." A loop
-that survives three resumes usually means the implementer cannot see its
-own problem — fresh eyes and a capability bump in one move.
+**Rounds 4-5 — dispatch a fresh implementer on a more capable tier** (per
+`config/models.json` and [multi-harness.md](multi-harness.md)), with the brief
+path, the report-file path, the open findings, and this framing: "A prior
+implementer attempted this task [N] times; you own it now. Read the report file
+for what was tried." A loop that survives three resumes usually means the
+implementer cannot see its own problem — fresh eyes and a capability bump in
+one move.
 
 **Every round, either way:** the implementer fixes, re-runs the tests
 covering the amended code, appends its fix report to the same report file,
@@ -41,14 +44,19 @@ output; dispatch the re-review once all three are present. Name the
 covering test files in the fix message — a one-line fix does not need the
 whole suite.
 
-**The re-review is scoped.** Run `bash scripts/review-package PLAN_FILE FIX_BASE HEAD`
-by its absolute path, from the working tree you're executing in, where FIX_BASE is the head the previous review saw, and dispatch
+**The re-review is scoped and blind 3-way.** Run `bash scripts/review-package PLAN_FILE FIX_BASE HEAD`
+by its absolute path, from the working tree you're executing in, where FIX_BASE is the head the previous review saw, initialize `.tmp/` (`<plugin-root>/scripts/peer-review.sh --init` by its absolute path), render
 [re-review-prompt.md](../re-review-prompt.md) with the findings list, the
-brief, the report file, and the printed diff path. The re-reviewer verdicts
-each finding ADDRESSED or NOT ADDRESSED and flags new breakage in the fix
-diff only. New Critical/Important breakage in the fix diff joins the open
-findings list. Out-of-scope observations go to the ledger as deferred
-minors — they never extend the loop.
+brief, the report file, and the printed diff path to `.tmp/review-prompt.md`,
+and run the blind 3-way review gate ([multi-harness.md](multi-harness.md):
+`<plugin-root>/scripts/peer-review.sh --exclude <self> .tmp/review-prompt.md`
+by its absolute path, from the working tree you're executing in, in parallel with
+`<self>`'s native leaf review written to `.tmp/review-<self>.md` after peers
+finish, waiting for all three before reading). Synthesize: any model reporting
+NOT ADDRESSED or Critical new breakage stays open; Important new breakage from
+2+ models joins the open findings list; Important new breakage from 1 model gets
+a 1-line verification ruling. Out-of-scope observations go to the ledger as
+deferred minors — they never extend the loop.
 
 **After each round,** append to the ledger:
 `Task <N>: fix round <R>/5 (<X> addressed, <Y> open — <finding one-liners>; commits <a7>..<b7>)`
@@ -72,6 +80,8 @@ the cross-task context the reviewer lacks:
   silently lets every dependent task build on it. Stop only when the defect
   leaves every path forward a guess.
 
-Adjudicate only at the cap. Adjudicating earlier to end a loop is
-pre-judging with a different name. Every adjudication is a ledger entry —
-a silent discard is forbidden.
+Adjudicate surviving fix-loop findings only at the cap (the 1/3 consensus
+verification ruling in [multi-harness.md](multi-harness.md) runs *before*
+findings enter the loop). Adjudicating earlier to end a loop is pre-judging
+with a different name. Every adjudication is a ledger entry — a silent discard
+is forbidden.

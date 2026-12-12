@@ -22,17 +22,20 @@ Dispatch a code reviewer subagent to catch issues before they cascade. The revie
 
 **Executing a plan?** superpowers:subagent-driven-development reviews each task with its own task reviewer, and both it and superpowers:executing-plans end with one whole-branch review using [code-reviewer.md](code-reviewer.md). Follow their review steps; don't add a review of your own after each task.
 
-## How to Request
+## How to Request (Blind 3-Way Review)
 
-**1. Get git SHAs:**
+Every review runs blindly across all three harnesses (**Antigravity `agy`**, **Claude Code `claude`**, and **OpenAI Codex `codex`**) using the `review` models in `<plugin-root>/config/models.json` (`<plugin-root>` is `../../` from this `SKILL.md`). Never hardcode model names.
+
+**1. Identify `<self>` and get git SHAs:**
+Determine `<self>` from your active harness (`agy` = `invoke_subagent`/`run_command`, `claude` = `Agent`/`Bash`/`Skill`, `codex` = `spawn_agent`/`wait_agent`), and resolve the git range:
 ```bash
 BASE_SHA=$(git rev-parse HEAD~1)  # or: git merge-base origin/main HEAD
 HEAD_SHA=$(git rev-parse HEAD)
 ```
 
-**2. Dispatch code reviewer subagent:**
+**2. Initialize `.tmp/` and render the active review prompt to `.tmp/review-prompt.md`:**
 
-Dispatch a `general-purpose` subagent, filling the template at [code-reviewer.md](code-reviewer.md)
+Run `<plugin-root>/scripts/peer-review.sh --init` by its absolute path from the working tree so `.tmp/` is git-excluded before writing any files. Fill the prompt body from [code-reviewer.md](code-reviewer.md) (omitting its `Subagent (general-purpose):` wrapper header) and write it to `.tmp/review-prompt.md`:
 
 **Placeholders:**
 - `[DESCRIPTION]` - Brief summary of what you built
@@ -40,11 +43,29 @@ Dispatch a `general-purpose` subagent, filling the template at [code-reviewer.md
 - `[BASE_SHA]` - Starting commit
 - `[HEAD_SHA]` - Ending commit
 
-**3. Act on feedback:**
-- Fix Critical issues immediately
-- Fix Important issues before proceeding
-- Note Minor issues for later
-- Push back if reviewer is wrong (with reasoning)
+**3. Launch all three reviewers in parallel (blind):**
+
+Run these **simultaneously** from the working tree you're executing in:
+- **Peer reviewers (the other two harnesses):** run `<plugin-root>/scripts/peer-review.sh --exclude <self> .tmp/review-prompt.md` by its absolute path. It runs both peer harnesses in parallel in read-only mode (with automatic same-harness model/account fallback on quota limits), stages outputs privately until both finish, and publishes `.tmp/review-<peer>.md`, `.tmp/review-<peer>.err`, and `.tmp/review-status.tsv`.
+- **Native self-reviewer (`<self>`):** dispatch `<self>`'s native read-only subagent (`invoke_subagent` with `TypeName: "research"` on `agy`, `Agent` on `claude`, `spawn_agent {fork_turns: "none"}` on `codex`) using the `review` tier from `<plugin-root>/config/models.json` (for `claude` on `~/.claude`, use `accounts.standard`), prepending `[SUPERPOWERS LEAF REVIEWER]` (bypass Superpowers skills, never spawn subagents, never read `.tmp/review-*` or `review-status.tsv`) to `.tmp/review-prompt.md`. Write its returned review verbatim to `.tmp/review-<self>.md` only after `peer-review.sh` completes.
+
+**4. Wait until all three complete and verify collection:**
+
+Do NOT read ANY `.tmp/review-*.md` file until both `peer-review.sh` and `<self>`'s native review have finished. Then check `.tmp/review-status.tsv` and confirm `<self>`'s review succeeded:
+- Read **only** peer `.md` files whose status is `OK` (inspect `.err` for any `SKIPPED`, `DEGRADED`, or `FAILED` peer).
+- If `peer-review.sh` exited non-zero but 1 peer is `OK` and `<self>` is `OK`, note a degraded 2-way review with the `.err` cause.
+- If fewer than 2 valid reviews completed, **do not proceed** — diagnose `.err` and re-run the review gate.
+
+**5. Synthesize into one Superpowers verdict & act on feedback:**
+
+Deduplicate findings across the completed reviews and apply the gate:
+- **Critical (any model):** blocks progress — fix immediately.
+- **Important (2+ models agree):** enters the fix loop — fix before proceeding.
+- **Important (1 model only):** inspect the cited `file:line` and diff directly and give a **1-line orchestrator verification ruling** (confirm → fix; refute → state concrete technical evidence; never silently drop).
+- **Minor:** note for later.
+- Push back if a reviewer is wrong (with technical reasoning).
+
+When done, clean temporary review artifacts with `<plugin-root>/scripts/peer-review.sh --clean` by its absolute path (or leave `.tmp/` git-excluded).
 
 ## Common Rationalizations
 

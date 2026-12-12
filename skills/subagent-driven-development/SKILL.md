@@ -141,42 +141,20 @@ Before dispatching Task 1, read [references/preflight.md](references/preflight.m
 and run the conflict scan it describes. Its table and rulings go in the
 ledger.
 
-## Model Selection
+## Model Selection & Multi-Harness Routing
 
-Use the least powerful model that can handle each role to conserve cost and increase speed.
+Identify `<self>` (`agy`, `claude`, or `codex`) and read
+[references/multi-harness.md](references/multi-harness.md). Never hardcode
+models — read `<plugin-root>/config/models.json` (`../../` from this `SKILL.md`).
 
-**Mechanical implementation tasks** (isolated functions, clear specs, 1-2 files): use a fast, cheap model. Most implementation tasks are mechanical when the plan is well-specified.
-
-**Integration and judgment tasks** (multi-file coordination, pattern matching, debugging): use a standard model.
-
-**Architecture and design tasks**: use the most capable available model.
-The final whole-branch review is one of these — dispatch it on the most
-capable available model, not the session default.
-
-**Review tasks**: choose the model with the same judgment, scaled to the
-diff's size, complexity, and risk. A small mechanical diff does not need the
-most capable model; a subtle concurrency change does. Scoped re-reviews of
-small fix diffs take a cheap-to-mid tier.
-
-**Fix-loop escalation (rounds 4-5)**: use a model at least one tier above
-the implementer that got stuck.
-
-**Always specify the model explicitly when dispatching a subagent.** An
-omitted model inherits your session's model — often the most capable and
-most expensive — which silently defeats this section.
-
-**Turn count beats token price.** Wall-clock and context cost scale with how
-many turns a subagent takes, and the cheapest models routinely take 2-3× the
-turns on multi-step work — costing more overall. Use a mid-tier model as the
-floor for reviewers and for implementers working from prose descriptions.
-When the task's plan text contains the complete code to write, the
-implementation is transcription plus testing: use the cheapest tier for
-that implementer. Single-file mechanical fixes also take the cheapest tier.
-
-**Task complexity signals (implementation tasks):**
-- Touches 1-2 files with a complete spec → cheap model
-- Touches multiple files with integration concerns → standard model
-- Requires design judgment or broad codebase understanding → most capable model
+- **Default:** implementation stays on `<self>` (`routing.*.harness = "self"`)
+  via native subagents; tiers map by profile (1–2 file mechanical → `fast`,
+  multi-file TDD → `standard`, architecture/debugging → `deep`, reviews → `review`).
+- **Overrides:** honor `[worker: <harness>:<tier|model>]` or
+  `[worker: <harness>@<account>:<tier|model>]` in task headings/bodies (e.g.
+  `[worker: claude:deep]`, `[worker: claude@standard:standard]`).
+- **Escalation (rounds 4–5):** bump at least one tier. Always pass model (and
+  effort) explicitly.
 
 ## The Task Loop
 
@@ -188,16 +166,10 @@ Everything you paste into a dispatch prompt — and everything a subagent
 prints back — stays resident in your context for the rest of the session
 and is re-read on every later turn. Hand artifacts over as files.
 
-**Waiting on dispatched subagents:** never poll a wait interface with
-short timeouts, and never sit in one silent, open-ended wait either.
-While you have local work — ledger updates, packaging the next review,
-reading reports — keep working; child results arrive on their own.
-When you are genuinely idle, wait in bounded stretches (five to ten
-minutes, where your platform allows), and between stretches post one
-line of status and reconcile your live children: list them, and chase
-any that finished without reporting. A bounded stretch keeps nearly
-all of a long wait's efficiency while guaranteeing a stuck or lost
-child is noticed within minutes, not at the end of the session.
+**Waiting on dispatched subagents:** never short-poll, and never sit in an
+open-ended wait. Keep working while you have local tasks; when idle, wait in
+bounded 5–10 minute stretches, then post one status line, list live children,
+and chase any that finished without reporting.
 
 ### 1. Dispatch the implementer
 
@@ -235,9 +207,14 @@ and fix-round diffs need it.
   review seat per task.
 - If an earlier task parked a finding in the area this task touches, carry
   a pointer to that ledger entry in the dispatch.
-- Record the implementer's agent identity from the dispatch result —
-  fix-loop rounds 1-3 resume this agent.
-- Never dispatch multiple implementation subagents in parallel (conflicts).
+- **Dispatch (native vs peer):** resolve harness + tier from `[worker: ...]` or
+  `config/models.json`. Use `<self>`'s native subagent when harness is `<self>`
+  (no alternate `@account`); otherwise write the filled prompt to
+  `<workspace>/worker-prompt.md` and run `<plugin-root>/scripts/dispatch-worker.sh`
+  by its absolute path from the working tree ([references/multi-harness.md](references/multi-harness.md)).
+  If a sandboxed peer leaves `COMMIT_NEEDED`, verify and commit before review.
+- Record the implementer identity (native agent or peer harness/tier) for
+  fix-loop rounds 1-3. Never dispatch multiple implementers in parallel.
 
 Template: [implementer-prompt.md](implementer-prompt.md)
 
@@ -293,7 +270,15 @@ needed.
   loop. If the prompt you are writing contains "do not flag," "don't treat X
   as a defect," "at most Minor," or "the plan chose" — stop: you are
   pre-judging, usually to spare yourself a review loop.
-If the reviewer reports "⚠️ Cannot verify from diff" items, read
+- **Blind 3-way review** ([references/multi-harness.md](references/multi-harness.md)):
+  render [task-reviewer-prompt.md](task-reviewer-prompt.md) to
+  `.tmp/review-prompt.md`; run `<plugin-root>/scripts/peer-review.sh --exclude <self> .tmp/review-prompt.md`
+  by its absolute path in parallel with `<self>`'s native read-only review to
+  `.tmp/review-<self>.md`; wait until all three finish before reading any
+  `.tmp/review-*.md`; synthesize (**Critical** or **Spec ❌** from any model
+  blocks; **Important** from 2+ enters fix loop; **Important** from 1 gets a
+  1-line verification ruling; **Minor** → deferred in ledger).
+If any reviewer reports "⚠️ Cannot verify from diff" items, read
 [references/cannot-verify.md](references/cannot-verify.md) before you mark
 the task complete.
 
@@ -337,7 +322,7 @@ covers the whole-branch review, its single fix wave, and how you finish.
 | "I'll fix it myself, dispatching is overhead" | Controller fixes pollute your context and skip review. Resume the implementer. |
 | "One more round will converge" | Past the cap, rounds don't converge — the failure is structural. Adjudicate and route. |
 | "The reviewer will just find something new anyway" | Scoped re-reviews verify fixes; they cannot wander. New findings on untouched code go to the ledger, not the loop. |
-| "This finding is obviously wrong, I'll drop it" | You adjudicate only at the cap, and every ruling is a ledger entry. Silent discards are forbidden. |
+| "This finding is obviously wrong, I'll drop it" | Surviving fix-loop findings are adjudicated only at the cap (1/3 review verification happens at synthesis); every ruling is a ledger entry. Silent discards are forbidden. |
 | "The fix was small, skip the re-review" | Unreviewed fixes are how regressions land. Every round ends with a scoped re-review. |
 | "Reviews slow the loop down" | The loop without reviews is just unverified churn. Reviews are the loop's brakes and steering. |
 | "Ledger bookkeeping is overhead" | The ledger is what survives compaction. Controllers without one have re-dispatched entire completed task sequences. |

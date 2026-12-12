@@ -16,22 +16,31 @@ The final whole-branch review gets a package too: run
 `bash scripts/review-package PLAN_FILE MERGE_BASE HEAD` by its absolute path,
 from the working tree you're executing in (MERGE_BASE = the commit the
 branch started from, e.g. `git merge-base main HEAD`) and include the
-printed path in the final review dispatch, so the final reviewer reads
-one file instead of re-deriving the branch diff with git commands. Dispatch
-on the most capable available model (see SKILL.md's Model Selection), using
+printed path in the final review prompt, so every reviewer reads one file
+instead of re-deriving the branch diff with git commands. Run the **blind 3-way
+review gate** ([multi-harness.md](multi-harness.md)): initialize `.tmp/`
+(`<plugin-root>/scripts/peer-review.sh --init` by its absolute path), render
 superpowers:requesting-code-review's
-[code-reviewer.md](../../requesting-code-review/code-reviewer.md). Point it at
-the ledger's deferred-minor and parked lines so it can triage which must be
-fixed before merge.
+[code-reviewer.md](../../requesting-code-review/code-reviewer.md) (pointing at
+the ledger's deferred-minor and parked lines so reviewers can triage which must
+be fixed before merge) to `.tmp/review-prompt.md`, run
+`<plugin-root>/scripts/peer-review.sh --exclude <self> .tmp/review-prompt.md`
+by its absolute path in parallel with `<self>`'s native leaf `review`-tier
+review (written to `.tmp/review-<self>.md` after peers complete), wait until
+all three finish before reading any output, validate `.tmp/review-status.tsv`,
+and synthesize into one verdict (Critical from any blocks; Important from 2+
+enters the fix wave; Important from 1 gets a 1-line verification ruling).
 
-If the final whole-branch review returns findings, dispatch ONE fix subagent
-with the complete findings list — not one fixer per finding.
+If the synthesized final whole-branch review returns findings, dispatch ONE fix
+subagent (using `deep` tier per `config/models.json`) with the complete findings
+list — not one fixer per finding.
 Per-finding fixers each rebuild context and re-run suites; a real
 session's final-review fix wave cost more than all its tasks combined.
-Then run exactly one scoped re-review of the fix wave
+Then run exactly one scoped blind 3-way re-review of the fix wave
 (`bash scripts/review-package PLAN_FILE FIX_BASE HEAD` by its absolute path,
-from the working tree you're executing in, over the fix range,
-[re-review-prompt.md](../re-review-prompt.md)).
+from the working tree you're executing in, over the fix range, rendering
+[re-review-prompt.md](../re-review-prompt.md) to `.tmp/review-prompt.md` and
+running the blind 3-way gate).
 Adjudicate any residual findings as in the fix loop's breaker
 (references/fix-loop.md): park with rulings, or rule on the load-bearing
 ones and ledger what you decided. Only the four things that stop a running
@@ -52,8 +61,9 @@ whatever you got wrong. A ruling that dies with the workspace was a decision
 made in secret.
 
 When the final whole-branch review is clean and its fixes are merged,
-delete this plan's workspace (`rm -rf <workspace>`) — the git history is
-the record now. Sibling directories belong to other plans; leave them
-alone.
+delete this plan's workspace (`rm -rf <workspace>`) and clean `.tmp/` review
+artifacts (`<plugin-root>/scripts/peer-review.sh --clean` by its absolute path)
+— the git history is the record now. Sibling directories belong to other plans;
+leave them alone.
 
 Use superpowers:finishing-a-development-branch.

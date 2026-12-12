@@ -3,6 +3,11 @@
 
 set -eu
 
+# Infinite recursion guard: non-interactive leaf workers/reviewers bypass bootstrap.
+if [ "${SUPERPOWERS_SUBAGENT:-}" = "1" ]; then
+  exit 0
+fi
+
 # Determine plugin root directory.
 # Splits $0 on its last / or \ (run-hook.cmd's cmd half passes a Windows
 # path), with no separator meaning the current directory. This avoids

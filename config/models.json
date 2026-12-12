@@ -1,0 +1,117 @@
+{
+  "version": 1,
+  "fallback_order": ["claude", "codex", "agy"],
+  "harnesses": {
+    "agy": {
+      "cli": "agy",
+      "models": {
+        "fast": "gemini-4-carbon-high",
+        "standard": "gemini-4-neon-high",
+        "deep": "gemini-4-neon-xhigh",
+        "review": "gemini-4-neon-xhigh"
+      },
+      "fallback_models": {
+        "gemini-4-neon-xhigh": ["gemini-4-neon-high", "gemini-4-carbon-high"],
+        "gemini-4-neon-high": ["gemini-4-neon-medium", "gemini-4-carbon-high"],
+        "gemini-4-neon-medium": ["gemini-4-carbon-high", "gemini-4-carbon-medium"],
+        "gemini-4-carbon-high": ["gemini-4-carbon-medium", "gemini-4-carbon-low"],
+        "gemini-4-carbon-medium": ["gemini-4-carbon-low"]
+      },
+      "native_subagent_models": {
+        "fast": "flash",
+        "standard": "pro",
+        "deep": "pro",
+        "review": "pro"
+      }
+    },
+    "claude": {
+      "cli": "claude",
+      "default_account": "cc",
+      "fallback_accounts": ["cc", "standard"],
+      "accounts": {
+        "cc": {
+          "env": {
+            "CLAUDE_CONFIG_DIR": "~/.claude-5x"
+          },
+          "models": {
+            "fast": "sonnet",
+            "standard": "opus",
+            "deep": "fable",
+            "review": "fable"
+          },
+          "effort": {
+            "fast": "high",
+            "standard": "high",
+            "deep": "xhigh",
+            "review": "high"
+          },
+          "fallback_models": {
+            "fable": ["opus", "sonnet", "haiku"],
+            "opus": ["sonnet", "haiku"],
+            "sonnet": ["haiku"]
+          }
+        },
+        "standard": {
+          "env": {},
+          "models": {
+            "fast": "sonnet",
+            "standard": "opus",
+            "deep": "opus",
+            "review": "opus"
+          },
+          "effort": {
+            "fast": "high",
+            "standard": "high",
+            "deep": "xhigh",
+            "review": "high"
+          },
+          "fallback_models": {
+            "opus": ["sonnet", "haiku"],
+            "sonnet": ["haiku"]
+          }
+        }
+      }
+    },
+    "codex": {
+      "cli": "codex",
+      "models": {
+        "fast": "gpt-6.2-sol",
+        "standard": "gpt-6.3-astra",
+        "deep": "gpt-6.3-astra",
+        "review": "gpt-6.3-astra"
+      },
+      "effort": {
+        "fast": "high",
+        "standard": "high",
+        "deep": "xhigh",
+        "review": "high"
+      },
+      "fallback_models": {
+        "gpt-6.3-astra": ["gpt-6.2-sol", "gpt-6-luna"],
+        "gpt-6.2-sol": ["gpt-6-luna"]
+      }
+    }
+  },
+  "routing": {
+    "mechanical_single_file": {
+      "description": "Isolated 1-2 file mechanical edits, boilerplate, or transcription from complete spec",
+      "harness": "self",
+      "tier": "fast"
+    },
+    "standard_multi_file_tdd": {
+      "description": "Multi-file feature implementation and TDD tasks with clear interfaces",
+      "harness": "self",
+      "tier": "standard"
+    },
+    "complex_refactoring_architecture": {
+      "description": "Cross-cutting refactoring, API/schema design, and architectural judgment",
+      "harness": "self",
+      "tier": "deep"
+    },
+    "deep_debugging_algorithms": {
+      "description": "Root-cause debugging, concurrency, performance, and non-trivial algorithms",
+      "harness": "self",
+      "tier": "deep"
+    }
+  }
+}

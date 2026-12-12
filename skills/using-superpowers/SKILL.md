@@ -4,7 +4,10 @@ description: Use when starting any conversation - establishes how to find and us
 ---
 
 <SUBAGENT-STOP>
-If you were dispatched as a subagent to execute a specific task, ignore this skill.
+**INFINITE RECURSION GUARD:** If `SUPERPOWERS_SUBAGENT=1` is set in your environment, OR your prompt identifies you as a non-interactive leaf worker or reviewer (e.g. `[SUPERPOWERS LEAF WORKER]`, `[SUPERPOWERS LEAF REVIEWER]`, or a leaf task/review subagent — not an opt-in nested orchestrator explicitly told to run a Superpowers skill), **STOP and ignore this skill completely**:
+- Bypass ALL Superpowers workflows and skills (do NOT invoke `brainstorming`, `subagent-driven-development`, `requesting-code-review`, or any other skill).
+- Do NOT spawn subagents, helpers, or peer harnesses.
+- Execute the prompt directly and return only what it asks for.
 </SUBAGENT-STOP>
 
 <EXTREMELY-IMPORTANT>

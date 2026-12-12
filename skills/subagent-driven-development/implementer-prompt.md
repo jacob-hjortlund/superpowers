@@ -5,8 +5,8 @@ Use this template when dispatching an implementer subagent.
 ```
 Subagent (general-purpose):
   description: "Implement Task N: [task name]"
-  model: [MODEL — REQUIRED: choose per SKILL.md Model Selection; an omitted
-         model silently inherits the session's most expensive one]
+  model: [MODEL — REQUIRED: resolve from config/models.json per SKILL.md and
+         references/multi-harness.md; omitted models silently inherit the session default]
   prompt: |
     You are implementing Task N: [task name]
 
@@ -37,7 +37,9 @@ Subagent (general-purpose):
     1. Implement exactly what the task specifies
     2. Write tests (following TDD if task says to)
     3. Verify implementation works
-    4. Commit your work
+    4. Commit your work (or if your sandbox keeps `.git` read-only, leave
+       verified changes clean in the working tree and include `COMMIT_NEEDED`
+       in your report so the orchestrator commits them)
     5. Self-review (see below)
     6. Report back
 
