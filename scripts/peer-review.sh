@@ -26,6 +26,16 @@
 #   --exclude <harness>        Host harness to exclude (agy, claude, or codex)
 #   --out-dir <dir>            Output directory for review artifacts (default: .tmp)
 #   --claude-account <name>    Override Claude account (e.g. cc, standard)
+#   --effort <level>           Override review tier effort (none|low|medium|high|xhigh|max)
+#                              Applies to claude (--effort) and codex (-c model_reasoning_effort);
+#                              for agy (effort encoded in model name), selects the matching
+#                              configured model suffix (clamping e.g. max -> xhigh).
+#   --add-dir <dir>            Grant read-only access to an additional directory (repeatable,
+#                              e.g. a sibling repo). Passed to claude (--add-dir, kept strictly
+#                              read-only via dontAsk + disallowedTools) and agy (--add-dir with
+#                              --sandbox + read-only prompt); omitted for codex (--sandbox
+#                              read-only already reads sibling dirs, while codex --add-dir
+#                              grants writable access).
 #   --no-fallback              Disable model and account fallback on limits
 #   --strict-account           Disable failover to alternate accounts
 #   --strict-model             Disable model downgrade within an account
@@ -35,6 +45,10 @@
 #   --check                    Verify models.json schema, CLI installation, and auth status
 #   --skip-auth                With --check, skip live CLI auth status checks
 #   -h, --help                 Show this help
+#
+# Notes:
+#   - Claude runs with --no-session-persistence and Codex runs with --ephemeral
+#     so headless peer reviews do not clutter interactive session history.
 
 set -euo pipefail
 
@@ -50,13 +64,56 @@ usage() {
   sed -n -e '/^#!/d' -e '/^#/!q' -e 's/^# \{0,1\}//p' "$0"
 }
 
+die_usage() {
+  printf 'error: %s\n' "$*" >&2
+  exit 2
+}
+
+validate_effort() {
+  case "$1" in
+    none | low | medium | high | xhigh | max)
+      return 0
+      ;;
+    *)
+      die_usage "invalid --effort '$1' (expected one of: none, low, medium, high, xhigh, max)"
+      ;;
+  esac
+}
+
+normalize_add_dirs() {
+  local raw abs existing duplicate
+  resolved_add_dirs=()
+  for raw in "${add_dirs[@]+"${add_dirs[@]}"}"; do
+    if [[ -z "$raw" ]]; then
+      die_usage "--add-dir requires a non-empty directory path"
+    fi
+    if [[ ! -d "$raw" ]]; then
+      die_usage "--add-dir path is not an existing directory: $raw"
+    fi
+    if [[ ! -r "$raw" || ! -x "$raw" ]]; then
+      die_usage "--add-dir path is not readable/searchable: $raw"
+    fi
+    abs="$(cd -- "$raw" 2>/dev/null && pwd -P)" || die_usage "--add-dir path could not be resolved: $raw"
+    duplicate=false
+    for existing in "${resolved_add_dirs[@]+"${resolved_add_dirs[@]}"}"; do
+      if [[ "$existing" == "$abs" ]]; then
+        duplicate=true
+        break
+      fi
+    done
+    if [[ "$duplicate" == false ]]; then
+      resolved_add_dirs+=("$abs")
+    fi
+  done
+}
+
 build_review_prompt() {
   local harness="$1"
   local raw_prompt="$2"
   local readonly_block=""
 
   if [[ "$harness" == "agy" ]]; then
-    readonly_block=$'\nCRITICAL READ-ONLY CONSTRAINT (HEADLESS REVIEW):\nYou are performing a strictly read-only code review. Do NOT create, modify, delete, or stage any files, and do NOT run any mutating git or shell commands. Inspect only.\n'
+    readonly_block=$'\nCRITICAL READ-ONLY CONSTRAINT (HEADLESS REVIEW):\nYou are performing a strictly read-only review. Do NOT create, modify, delete, or stage any files (including in any added directories), and do NOT run any mutating git or shell commands. Inspect only.\n'
   fi
 
   cat <<EOF
@@ -74,10 +131,16 @@ EOF
 
 describe_peer_command() {
   local harness="$1" cli="$2" model="$3" effort="$4" claude_cfg="$5" out_md="$6" out_err="$7"
+  local add_dir_flags="" add_dir escaped_dir
+  for add_dir in "${resolved_add_dirs[@]+"${resolved_add_dirs[@]}"}"; do
+    escaped_dir="$(printf '%q' "$add_dir")"
+    add_dir_flags+=" --add-dir ${escaped_dir}"
+  done
+
   case "$harness" in
     agy)
-      printf '%s -p "$AGY_READONLY_PROMPT" --sandbox --model %s > %s 2> %s' \
-        "$cli" "$model" "$out_md" "$out_err"
+      printf '%s -p "$AGY_READONLY_PROMPT" --sandbox%s --model %s > %s 2> %s' \
+        "$cli" "$add_dir_flags" "$model" "$out_md" "$out_err"
       ;;
     claude)
       local env_prefix
@@ -86,15 +149,15 @@ describe_peer_command() {
       if [[ "$effort" != "-" && -n "$effort" ]]; then
         eff_flag=" --effort ${effort}"
       fi
-      printf '%s %s --safe-mode --permission-mode dontAsk --no-session-persistence --disallowedTools "%s" --allowedTools "%s" -p "$REVIEW_PROMPT" --model %s%s > %s 2> %s' \
-        "$env_prefix" "$cli" "$CLAUDE_REVIEW_DISALLOWED_TOOLS" "$CLAUDE_REVIEW_ALLOWED_TOOLS" "$model" "$eff_flag" "$out_md" "$out_err"
+      printf '%s %s --safe-mode --permission-mode dontAsk --no-session-persistence --disallowedTools "%s" --allowedTools "%s"%s -p "$REVIEW_PROMPT" --model %s%s > %s 2> %s' \
+        "$env_prefix" "$cli" "$CLAUDE_REVIEW_DISALLOWED_TOOLS" "$CLAUDE_REVIEW_ALLOWED_TOOLS" "$add_dir_flags" "$model" "$eff_flag" "$out_md" "$out_err"
       ;;
     codex)
       local eff_flag=""
       if [[ "$effort" != "-" && -n "$effort" ]]; then
         eff_flag=" -c model_reasoning_effort=${effort}"
       fi
-      printf '%s exec --sandbox read-only -m %s%s -o %s -- "$REVIEW_PROMPT" >/dev/null 2> %s' \
+      printf '%s exec --sandbox read-only --ephemeral -m %s%s -o %s -- "$REVIEW_PROMPT" >/dev/null 2> %s' \
         "$cli" "$model" "$eff_flag" "$out_md" "$out_err"
       ;;
   esac
@@ -109,6 +172,7 @@ invoke_peer_attempt() {
   local prompt="$6"
   local out_file="$7"
   local err_file="$8"
+  local add_dir
 
   export SUPERPOWERS_SUBAGENT=1
   export SUPERPOWERS_REVIEW_HARNESS="$harness"
@@ -116,7 +180,12 @@ invoke_peer_attempt() {
   case "$harness" in
     agy)
       # Do NOT use --mode plan for headless agy reviews; read-only constraint is in prompt.
-      "$cli" -p "$prompt" --sandbox --model "$model" >"$out_file" 2>"$err_file"
+      local agy_args=(-p "$prompt" --sandbox)
+      for add_dir in "${resolved_add_dirs[@]+"${resolved_add_dirs[@]}"}"; do
+        agy_args+=(--add-dir "$add_dir")
+      done
+      agy_args+=(--model "$model")
+      "$cli" "${agy_args[@]}" >"$out_file" 2>"$err_file"
       ;;
     claude)
       local claude_args=(
@@ -125,6 +194,11 @@ invoke_peer_attempt() {
         --no-session-persistence
         --disallowedTools "$CLAUDE_REVIEW_DISALLOWED_TOOLS"
         --allowedTools "$CLAUDE_REVIEW_ALLOWED_TOOLS"
+      )
+      for add_dir in "${resolved_add_dirs[@]+"${resolved_add_dirs[@]}"}"; do
+        claude_args+=(--add-dir "$add_dir")
+      done
+      claude_args+=(
         -p "$prompt"
         --model "$model"
       )
@@ -134,7 +208,10 @@ invoke_peer_attempt() {
       run_claude_cli "$cli" "$claude_cfg" "${claude_args[@]}" >"$out_file" 2>"$err_file"
       ;;
     codex)
-      local codex_args=(exec --sandbox read-only -m "$model")
+      # --ephemeral avoids persisting headless peer reviews in Codex session history.
+      # --add-dir is intentionally omitted: codex --add-dir grants writable access,
+      # while --sandbox read-only already allows reading sibling dirs without writes.
+      local codex_args=(exec --sandbox read-only --ephemeral -m "$model")
       if [[ "$effort" != "-" && -n "$effort" ]]; then
         codex_args+=(-c "model_reasoning_effort=$effort")
       fi
@@ -167,6 +244,7 @@ run_peer_worker() {
   local no_fallback="$6"
   local strict_account="$7"
   local strict_model="$8"
+  local effort_override="$9"
 
   # Stage outputs in private $work_dir until all peers complete (blindness).
   local staged_md="$work_dir/staged-review-${peer}.md"
@@ -182,6 +260,7 @@ run_peer_worker() {
   if [[ "$peer" == "claude" && -n "$claude_account" ]]; then
     plan_args+=(--account "$claude_account")
   fi
+  [[ -n "$effort_override" ]] && plan_args+=(--effort "$effort_override")
   [[ "$no_fallback" == true ]] && plan_args+=(--no-fallback)
   [[ "$strict_account" == true ]] && plan_args+=(--strict-account)
   [[ "$strict_model" == true ]] && plan_args+=(--strict-model)
@@ -285,6 +364,10 @@ run_peer_worker() {
 exclude=""
 out_dir=".tmp"
 claude_account=""
+effort_override=""
+effort_set=false
+add_dirs=()
+resolved_add_dirs=()
 no_fallback=false
 strict_account=false
 strict_model=false
@@ -310,6 +393,17 @@ while [[ $# -gt 0 ]]; do
     --claude-account)
       [[ $# -ge 2 ]] || die "--claude-account requires an account name"
       claude_account="$2"
+      shift 2
+      ;;
+    --effort)
+      [[ $# -ge 2 ]] || die_usage "--effort requires a level (none|low|medium|high|xhigh|max)"
+      effort_override="$2"
+      effort_set=true
+      shift 2
+      ;;
+    --add-dir)
+      [[ $# -ge 2 ]] || die_usage "--add-dir requires a directory path"
+      add_dirs+=("$2")
       shift 2
       ;;
     --no-fallback)
@@ -362,6 +456,11 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+if [[ "$effort_set" == true ]]; then
+  validate_effort "$effort_override"
+fi
+normalize_add_dirs
 
 require_node
 
@@ -422,10 +521,26 @@ done <<<"$peers_output"
 [[ "${#peers[@]}" -eq 2 ]] || die "expected 2 peer harnesses after excluding '$exclude', got ${#peers[@]}"
 
 if [[ "$dry_run" == true ]]; then
+  dry_err_file="$(mktemp "${TMPDIR:-/tmp}/superpowers-peer-dry.XXXXXX")"
+  trap 'rm -f "$dry_err_file"' EXIT
+
   printf 'DRY RUN: peer-review.sh\n'
   printf '  cwd: %s\n' "$PWD"
   printf '  exclude: %s\n' "$exclude"
   printf '  out_dir: %s\n' "$out_dir"
+  if [[ -n "$effort_override" ]]; then
+    printf '  effort_override: %s\n' "$effort_override"
+  fi
+  if (( ${#resolved_add_dirs[@]} > 0 )); then
+    add_dirs_summary=""
+    for add_dir in "${resolved_add_dirs[@]}"; do
+      if [[ -n "$add_dirs_summary" ]]; then
+        add_dirs_summary+=", "
+      fi
+      add_dirs_summary+="$add_dir"
+    done
+    printf '  add_dirs: %s\n' "$add_dirs_summary"
+  fi
   printf '  prompt_file: %s (%d bytes)\n' "$prompt_file" "$prompt_bytes"
   printf '  env: SUPERPOWERS_SUBAGENT=1\n'
   for peer in "${peers[@]}"; do
@@ -433,21 +548,33 @@ if [[ "$dry_run" == true ]]; then
     if [[ "$peer" == "claude" && -n "$claude_account" ]]; then
       plan_args+=(--account "$claude_account")
     fi
+    [[ -n "$effort_override" ]] && plan_args+=(--effort "$effort_override")
     [[ "$no_fallback" == true ]] && plan_args+=(--no-fallback)
     [[ "$strict_account" == true ]] && plan_args+=(--strict-account)
     [[ "$strict_model" == true ]] && plan_args+=(--strict-model)
 
+    : >"$dry_err_file"
     plan_output=""
     plan_rc=0
-    plan_output="$(node "$REGISTRY" "${plan_args[@]}" 2>&1)" || plan_rc=$?
+    plan_output="$(node "$REGISTRY" "${plan_args[@]}" 2>"$dry_err_file")" || plan_rc=$?
     if (( plan_rc == 3 )); then
       printf '  peer %s: SKIPPED (CLI not installed)\n' "$peer"
       continue
     elif (( plan_rc != 0 )); then
-      die "failed to resolve peer plan for $peer: $plan_output"
+      err_detail="$(cat "$dry_err_file")"
+      printf 'error: failed to resolve peer plan for %s: %s\n' "$peer" "$err_detail" >&2
+      exit "$plan_rc"
     fi
 
     printf '  peer %s (parallel):\n' "$peer"
+    if [[ -s "$dry_err_file" ]]; then
+      while IFS= read -r note_line; do
+        [[ -n "$note_line" ]] && printf '    %s\n' "$note_line"
+      done <"$dry_err_file"
+    fi
+    if [[ "$peer" == "codex" ]] && (( ${#resolved_add_dirs[@]} > 0 )); then
+      printf '    note: --add-dir omitted for codex (--sandbox read-only already allows reading sibling directories; codex --add-dir grants writable access)\n'
+    fi
     idx=0
     while IFS= read -r row; do
       [[ -n "$row" ]] || continue
@@ -499,7 +626,8 @@ for peer in "${peers[@]}"; do
     "$claude_account" \
     "$no_fallback" \
     "$strict_account" \
-    "$strict_model" &
+    "$strict_model" \
+    "$effort_override" &
   pids+=("$!")
 done
 

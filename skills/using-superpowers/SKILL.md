@@ -63,6 +63,10 @@ If your harness appears here, read its reference file for special instructions:
 - Hermes Agent: `references/hermes-tools.md`
 - Muse: `references/muse-tools.md`
 
+## Multi-Harness Reviews
+
+For **any** multi-harness review — design/spec or builder checks, plan reviews, git-diff code reviews, or any request from your human partner to review with Codex, Claude, or Antigravity — invoke `<plugin-root>/scripts/peer-review.sh` (by its absolute path, from the working tree) and read model/account config from `<plugin-root>/config/models.json` (`<plugin-root>` is `../../` from this `SKILL.md`). Never hand-craft raw `claude`, `codex`, or `agy` CLI commands or hardcode model names or account paths: `peer-review.sh` enforces read-only sandboxing, Claude's `cc` account (`CLAUDE_CONFIG_DIR=~/.claude-5x`) and fallback chain, blinded output staging, `--effort <level>`, and repeatable `--add-dir <dir>` for sibling repos. See `superpowers:requesting-code-review` for the full blind 3-way review protocol.
+
 ## User Instructions
 
 User instructions (CLAUDE.md, AGENTS.md, GEMINI.md, etc, direct requests) take precedence over skills, which in turn override default behavior. Only skip skill workflows or instructions when your human partner has explicitly told you to.

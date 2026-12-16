@@ -176,6 +176,8 @@ After writing the complete plan, look at the spec with fresh eyes and check the 
 
 If you find issues, fix them inline. No need to re-review — just fix and move on. If you find a spec requirement with no task, add the task.
 
+**Multi-harness plan review:** If your human partner requests a multi-harness plan review (with Codex, Claude, or Antigravity), run it via `<plugin-root>/scripts/peer-review.sh` by its absolute path from the working tree using `<plugin-root>/config/models.json` (`<plugin-root>` is `../../` from this `SKILL.md`) — passing `--effort <level>` and repeatable `--add-dir <dir>` for sibling repos when needed — instead of invoking `claude`, `codex`, or `agy` manually.
+
 ## Execution Handoff
 
 After saving and self-reviewing the plan, link it for your human partner

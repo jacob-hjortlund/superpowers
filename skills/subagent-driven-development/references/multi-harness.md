@@ -101,12 +101,13 @@ re-review, and final whole-branch review):
    - **Peer reviewers (the other two harnesses):** run by absolute path from the
      working tree:
      ```bash
-     <plugin-root>/scripts/peer-review.sh --exclude <self> .tmp/review-prompt.md
+     <plugin-root>/scripts/peer-review.sh --exclude <self> [--effort <level>] [--add-dir <dir> ...] .tmp/review-prompt.md
      ```
      This launches both peer harnesses in parallel in read-only mode using their
-     `review` tier from `config/models.json`, stages their outputs privately
-     until both complete (preserving peer-to-peer blindness), and publishes
-     `.tmp/review-<peer>.md`, `.tmp/review-<peer>.err`, and
+     `review` tier from `config/models.json` (with optional `--effort` override
+     and repeatable read-only `--add-dir` for sibling repos), stages their
+     outputs privately until both complete (preserving peer-to-peer blindness),
+     and publishes `.tmp/review-<peer>.md`, `.tmp/review-<peer>.err`, and
      `.tmp/review-status.tsv`.
    - **Native self-reviewer (`<self>`):** in parallel with `peer-review.sh`,
      dispatch `<self>`'s read-only native subagent with `[SUPERPOWERS LEAF REVIEWER]`

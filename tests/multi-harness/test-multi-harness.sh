@@ -223,6 +223,45 @@ peer_plan_codex="$(PATH="$ISO_FULL_PATH" node "$REGISTRY" plan-peer codex)"
 assert_not_contains "plan-peer codex NEVER duplicates claude" "$peer_plan_codex" $'claude\t'
 assert_not_contains "plan-peer codex NEVER duplicates agy" "$peer_plan_codex" $'agy\t'
 
+# plan-peer --effort overrides review effort for claude/codex and maps agy model suffix
+peer_claude_max="$(PATH="$ISO_FULL_PATH" node "$REGISTRY" plan-peer claude --effort max)"
+assert_contains "plan-peer claude --effort max overrides primary cc:fable effort to max" "$peer_claude_max" $'claude\tcc\tclaude\tfable\tmax\t'
+assert_contains "plan-peer claude --effort max overrides fallback cc:opus effort to max" "$peer_claude_max" $'claude\tcc\tclaude\topus\tmax\t'
+assert_contains "plan-peer claude --effort max overrides account-fallback standard:opus effort to max" "$peer_claude_max" $'claude\tstandard\tclaude\topus\tmax\t-\taccount-fallback'
+
+peer_codex_xhigh="$(PATH="$ISO_FULL_PATH" node "$REGISTRY" plan-peer codex --effort xhigh)"
+assert_contains "plan-peer codex --effort xhigh overrides primary gpt-6.3-astra effort to xhigh" "$peer_codex_xhigh" $'codex\tdefault\tcodex\tgpt-6.3-astra\txhigh\t-\tprimary'
+assert_contains "plan-peer codex --effort xhigh overrides fallback gpt-6.2-sol effort to xhigh" "$peer_codex_xhigh" $'codex\tdefault\tcodex\tgpt-6.2-sol\txhigh\t-\tmodel-fallback'
+
+peer_agy_high="$(PATH="$ISO_FULL_PATH" node "$REGISTRY" plan-peer agy --effort high)"
+first_agy_high="$(printf '%s\n' "$peer_agy_high" | head -n 1)"
+assert_contains "plan-peer agy --effort high maps to gemini-4-neon-high with effort=-" "$first_agy_high" $'agy\tdefault\tagy\tgemini-4-neon-high\t-\t-\tprimary'
+assert_contains "plan-peer agy --effort high walks gemini-4-neon-high fallback chain" "$peer_agy_high" $'agy\tdefault\tagy\tgemini-4-neon-medium\t-\t-\tmodel-fallback'
+
+peer_agy_med="$(PATH="$ISO_FULL_PATH" node "$REGISTRY" plan-peer agy --effort medium)"
+first_agy_med="$(printf '%s\n' "$peer_agy_med" | head -n 1)"
+assert_contains "plan-peer agy --effort medium maps to gemini-4-neon-medium with effort=-" "$first_agy_med" $'agy\tdefault\tagy\tgemini-4-neon-medium\t-\t-\tprimary'
+
+agy_max_err="$TEST_ROOT/agy-max.err"
+peer_agy_max="$(PATH="$ISO_FULL_PATH" node "$REGISTRY" plan-peer agy --effort max 2>"$agy_max_err")"
+first_agy_max="$(printf '%s\n' "$peer_agy_max" | head -n 1)"
+assert_contains "plan-peer agy --effort max clamps to highest configured variant gemini-4-neon-xhigh" "$first_agy_max" $'agy\tdefault\tagy\tgemini-4-neon-xhigh\t-\t-\tprimary'
+assert_contains "plan-peer agy --effort max logs clamping note on stderr" "$(cat "$agy_max_err")" "gemini-4-neon-xhigh"
+
+agy_low_err="$TEST_ROOT/agy-low.err"
+peer_agy_low="$(PATH="$ISO_FULL_PATH" node "$REGISTRY" plan-peer agy --effort low 2>"$agy_low_err")"
+first_agy_low="$(printf '%s\n' "$peer_agy_low" | head -n 1)"
+assert_contains "plan-peer agy --effort low clamps to lowest configured variant gemini-4-neon-medium" "$first_agy_low" $'agy\tdefault\tagy\tgemini-4-neon-medium\t-\t-\tprimary'
+assert_contains "plan-peer agy --effort low logs clamping note on stderr" "$(cat "$agy_low_err")" "gemini-4-neon-medium"
+
+bad_eff_reg_rc=0
+PATH="$ISO_FULL_PATH" node "$REGISTRY" plan-peer claude --effort bogus >/dev/null 2>&1 || bad_eff_reg_rc=$?
+if [[ "$bad_eff_reg_rc" -eq 2 ]]; then
+  pass "plan-peer rejects invalid --effort bogus (exit 2)"
+else
+  fail "plan-peer expected exit 2 for --effort bogus, got $bad_eff_reg_rc"
+fi
+
 # ---------------------------------------------------------------------------
 # 3. dispatch-worker.sh --dry-run, exit-code propagation, & stdin prompt
 # ---------------------------------------------------------------------------
@@ -487,11 +526,90 @@ dry_pr_agy="$(PATH="$ISO_FULL_PATH" "$PEER_REVIEW" --dry-run --exclude agy "$PRO
 assert_contains "peer-review uses Claude --safe-mode --permission-mode dontAsk with read-only tool allow/disallow (including Agent and git --output denial)" "$dry_pr_agy" 'claude --safe-mode --permission-mode dontAsk --no-session-persistence --disallowedTools "Edit,Write,NotebookEdit,Agent,Bash(git diff *--output*),Bash(git log *--output*),Bash(git show *--output*)" --allowedTools "Read,Grep,Glob,Bash(git diff:*)'
 assert_not_contains "peer-review NEVER uses claude --bare" "$dry_pr_agy" " --bare "
 assert_not_contains "peer-review NEVER uses claude --permission-mode plan" "$dry_pr_agy" "--permission-mode plan"
-assert_contains "peer-review uses codex --sandbox read-only -o + -- separator" "$dry_pr_agy" 'codex exec --sandbox read-only -m gpt-6.3-astra -c model_reasoning_effort=high -o .tmp/review-codex.md -- "$REVIEW_PROMPT"'
+assert_contains "peer-review uses codex --sandbox read-only --ephemeral -o + -- separator" "$dry_pr_agy" 'codex exec --sandbox read-only --ephemeral -m gpt-6.3-astra -c model_reasoning_effort=high -o .tmp/review-codex.md -- "$REVIEW_PROMPT"'
 
 dry_pr_claude="$(PATH="$ISO_FULL_PATH" "$PEER_REVIEW" --dry-run --exclude claude "$PROMPT_FILE")"
 assert_contains "peer-review --exclude claude launches agy peer" "$dry_pr_claude" 'agy -p "$AGY_READONLY_PROMPT" --sandbox --model gemini-4-neon-xhigh'
 assert_not_contains "peer-review NEVER uses --mode plan for agy" "$dry_pr_claude" "--mode plan"
+
+# --help documents --effort and --add-dir
+pr_help="$(PATH="$ISO_FULL_PATH" "$PEER_REVIEW" --help)"
+assert_contains "peer-review --help documents --effort" "$pr_help" "--effort"
+assert_contains "peer-review --help documents --add-dir" "$pr_help" "--add-dir"
+
+# --dry-run with --effort and repeatable --add-dir across all three --exclude values
+SIBLING_A="$TEST_ROOT/sibling-a"
+SIBLING_B="$TEST_ROOT/sibling with space"
+mkdir -p "$SIBLING_A" "$SIBLING_B"
+SIBLING_A_REAL="$(cd "$SIBLING_A" && pwd -P)"
+SIBLING_B_REAL="$(cd "$SIBLING_B" && pwd -P)"
+SIBLING_B_ESCAPED="$(printf '%q' "$SIBLING_B_REAL")"
+
+# (a) --exclude agy (peers: claude + codex) with --effort max and duplicate/relative --add-dir
+dry_eff_agy="$(cd "$TEST_ROOT" && PATH="$ISO_FULL_PATH" "$PEER_REVIEW" --dry-run --exclude agy --effort max --add-dir ./sibling-a --add-dir "$SIBLING_B" --add-dir "$SIBLING_A" "$PROMPT_FILE")"
+assert_contains "peer-review --dry-run reports effort_override: max" "$dry_eff_agy" "effort_override: max"
+assert_contains "peer-review --dry-run reports normalized add_dirs" "$dry_eff_agy" "add_dirs:"
+assert_contains "peer-review --dry-run passes repeatable --add-dir and --effort max to claude while keeping dontAsk read-only" "$dry_eff_agy" "--add-dir ${SIBLING_A_REAL} --add-dir ${SIBLING_B_ESCAPED} -p \"\$REVIEW_PROMPT\" --model fable --effort max"
+assert_contains "peer-review --dry-run passes --ephemeral and model_reasoning_effort=max to codex" "$dry_eff_agy" 'codex exec --sandbox read-only --ephemeral -m gpt-6.3-astra -c model_reasoning_effort=max -o .tmp/review-codex.md -- "$REVIEW_PROMPT"'
+assert_contains "peer-review --dry-run documents why --add-dir is omitted for codex" "$dry_eff_agy" "codex --add-dir"
+# Verify duplicate --add-dir ./sibling-a + $SIBLING_A was deduplicated to 1 occurrence per claude command line
+claude_primary_line="$(printf '%s\n' "$dry_eff_agy" | grep '1\. \[primary\] claude' | head -n 1)"
+sib_a_occurrences="$(printf '%s\n' "$claude_primary_line" | grep -o -- "--add-dir ${SIBLING_A_REAL}" | wc -l | tr -d ' ')"
+if [[ "$sib_a_occurrences" -eq 1 ]]; then
+  pass "peer-review deduplicates identical --add-dir paths"
+else
+  fail "peer-review expected 1 deduplicated --add-dir for sibling-a, got $sib_a_occurrences"
+fi
+codex_primary_line="$(printf '%s\n' "$dry_eff_agy" | grep '1\. \[primary\] codex' | head -n 1)"
+assert_not_contains "peer-review NEVER passes --add-dir to codex exec" "$codex_primary_line" "--add-dir"
+
+# (b) --exclude claude (peers: agy + codex) with --effort high and --add-dir
+dry_eff_claude_high="$(PATH="$ISO_FULL_PATH" "$PEER_REVIEW" --dry-run --exclude claude --effort high --add-dir "$SIBLING_A" "$PROMPT_FILE")"
+assert_contains "peer-review --exclude claude --effort high maps agy to gemini-4-neon-high with --add-dir" "$dry_eff_claude_high" "agy -p \"\$AGY_READONLY_PROMPT\" --sandbox --add-dir ${SIBLING_A_REAL} --model gemini-4-neon-high"
+assert_not_contains "peer-review NEVER passes --effort CLI flag to agy" "$(printf '%s\n' "$dry_eff_claude_high" | grep '1\. \[primary\] agy')" "--effort"
+assert_contains "peer-review --exclude claude --effort high sets codex model_reasoning_effort=high" "$dry_eff_claude_high" 'codex exec --sandbox read-only --ephemeral -m gpt-6.3-astra -c model_reasoning_effort=high'
+
+# (c) --exclude claude with --effort max clamps agy cleanly without breaking TSV parsing
+dry_eff_claude_max="$(PATH="$ISO_FULL_PATH" "$PEER_REVIEW" --dry-run --exclude claude --effort max "$PROMPT_FILE")"
+assert_contains "peer-review --exclude claude --effort max keeps agy at gemini-4-neon-xhigh" "$dry_eff_claude_max" '1. [primary] agy(default):gemini-4-neon-xhigh [effort=-] -> agy -p "$AGY_READONLY_PROMPT" --sandbox --model gemini-4-neon-xhigh'
+assert_contains "peer-review --exclude claude --effort max displays agy effort clamping note" "$dry_eff_claude_max" "agy encodes effort in model name"
+
+# (d) --exclude codex (peers: agy + claude) with --effort xhigh and repeatable --add-dir
+dry_eff_codex="$(PATH="$ISO_FULL_PATH" "$PEER_REVIEW" --dry-run --exclude codex --effort xhigh --add-dir "$SIBLING_A" --add-dir "$SIBLING_B" "$PROMPT_FILE")"
+assert_contains "peer-review --exclude codex --effort xhigh passes both --add-dir flags to agy" "$dry_eff_codex" "agy -p \"\$AGY_READONLY_PROMPT\" --sandbox --add-dir ${SIBLING_A_REAL} --add-dir ${SIBLING_B_ESCAPED} --model gemini-4-neon-xhigh"
+assert_contains "peer-review --exclude codex --effort xhigh passes both --add-dir flags and --effort xhigh to claude" "$dry_eff_codex" "--add-dir ${SIBLING_A_REAL} --add-dir ${SIBLING_B_ESCAPED} -p \"\$REVIEW_PROMPT\" --model fable --effort xhigh"
+
+# Invalid --effort and --add-dir arguments fail fast with exit 2
+for bad_pr_desc_and_args in \
+  "invalid --effort value|--dry-run --exclude agy --effort bogus $PROMPT_FILE" \
+  "empty --effort value|--dry-run --exclude agy --effort '' $PROMPT_FILE" \
+  "missing --effort value|--exclude agy --effort" \
+  "nonexistent --add-dir|--dry-run --exclude agy --add-dir $TEST_ROOT/does-not-exist $PROMPT_FILE" \
+  "file passed to --add-dir|--dry-run --exclude agy --add-dir $PROMPT_FILE $PROMPT_FILE" \
+  "missing --add-dir value|--exclude agy --add-dir"; do
+  bad_desc="${bad_pr_desc_and_args%%|*}"
+  bad_cmd="${bad_pr_desc_and_args#*|}"
+  bad_rc=0
+  if [[ "$bad_desc" == "empty --effort value" ]]; then
+    PATH="$ISO_FULL_PATH" "$PEER_REVIEW" --dry-run --exclude agy --effort "" "$PROMPT_FILE" >/dev/null 2>&1 || bad_rc=$?
+  else
+    # shellcheck disable=SC2086
+    PATH="$ISO_FULL_PATH" "$PEER_REVIEW" $bad_cmd >/dev/null 2>&1 || bad_rc=$?
+  fi
+  if [[ "$bad_rc" -eq 2 ]]; then
+    pass "peer-review rejects $bad_desc (exit 2)"
+  else
+    fail "peer-review expected exit 2 for $bad_desc, got $bad_rc"
+  fi
+done
+
+bad_empty_dir_rc=0
+PATH="$ISO_FULL_PATH" "$PEER_REVIEW" --dry-run --exclude agy --add-dir "" "$PROMPT_FILE" >/dev/null 2>&1 || bad_empty_dir_rc=$?
+if [[ "$bad_empty_dir_rc" -eq 2 ]]; then
+  pass "peer-review rejects empty --add-dir value (exit 2)"
+else
+  fail "peer-review expected exit 2 for empty --add-dir value, got $bad_empty_dir_rc"
+fi
 
 # --exclude invalid harness propagates exit 2
 bad_pr_rc=0
@@ -690,8 +808,68 @@ else
   fail "peer-review --clean left artifacts behind"
 fi
 
+# Live mocked execution verifying --effort, repeatable --add-dir (with space), and codex --ephemeral
+IFS=$'\t' read -r flags_bin flags_logs <<<"$(make_mock_env peer-flags)"
+write_mock_cli "$flags_bin/claude" "
+effort=\"\"
+perm=\"\"
+dirs=()
+prev=\"\"
+for arg in \"\$@\"; do
+  if [[ \"\$prev\" == \"--effort\" ]]; then effort=\"\$arg\"; fi
+  if [[ \"\$prev\" == \"--permission-mode\" ]]; then perm=\"\$arg\"; fi
+  if [[ \"\$prev\" == \"--add-dir\" ]]; then dirs+=(\"\$arg\"); fi
+  prev=\"\$arg\"
+done
+printf 'effort=%s perm=%s dir_count=%d dir1=%s dir2=%s\n' \
+  \"\$effort\" \"\$perm\" \"\${#dirs[@]}\" \"\${dirs[0]:-NONE}\" \"\${dirs[1]:-NONE}\"
+"
+write_mock_cli "$flags_bin/codex" "
+out=\"\"
+eff=\"\"
+ephemeral=\"no\"
+prev=\"\"
+for arg in \"\$@\"; do
+  if [[ \"\$arg\" == \"--ephemeral\" ]]; then ephemeral=\"yes\"; fi
+  if [[ \"\$arg\" == \"--add-dir\" ]]; then
+    echo 'FORBIDDEN --add-dir passed to codex in read-only review' >&2
+    exit 9
+  fi
+  if [[ \"\$prev\" == \"-o\" ]]; then out=\"\$arg\"; fi
+  if [[ \"\$prev\" == \"-c\" && \"\$arg\" == model_reasoning_effort=* ]]; then eff=\"\${arg#model_reasoning_effort=}\"; fi
+  prev=\"\$arg\"
+done
+printf 'codex_effort=%s ephemeral=%s\n' \"\$eff\" \"\$ephemeral\" >\"\$out\"
+"
+write_mock_cli "$flags_bin/agy" "
+model=\"\"
+dirs=()
+prev=\"\"
+for arg in \"\$@\"; do
+  if [[ \"\$arg\" == \"--effort\" ]]; then
+    echo 'FORBIDDEN --effort CLI flag passed to agy' >&2
+    exit 9
+  fi
+  if [[ \"\$prev\" == \"--model\" ]]; then model=\"\$arg\"; fi
+  if [[ \"\$prev\" == \"--add-dir\" ]]; then dirs+=(\"\$arg\"); fi
+  prev=\"\$arg\"
+done
+printf 'agy_model=%s dir_count=%d dir1=%s dir2=%s\n' \
+  \"\$model\" \"\${#dirs[@]}\" \"\${dirs[0]:-NONE}\" \"\${dirs[1]:-NONE}\"
+"
+ISO_FLAGS_PATH="$(build_isolated_path "$flags_bin")"
+
+flags_agy_out="$(cd "$PR_REPO" && PATH="$ISO_FLAGS_PATH" "$PEER_REVIEW" --exclude agy --effort max --add-dir "$SIBLING_A" --add-dir "$SIBLING_B" "$PROMPT_FILE" 2>"$flags_logs/agy.err")"
+assert_contains "peer-review live run records effort=max for claude and codex" "$flags_agy_out" "effort=max"
+assert_contains "peer-review live run passes --effort max, dontAsk, and both --add-dir paths (incl. spaces) to claude" "$(cat "$PR_REPO/.tmp/review-claude.md")" "effort=max perm=dontAsk dir_count=2 dir1=${SIBLING_A_REAL} dir2=${SIBLING_B_REAL}"
+assert_contains "peer-review live run passes --ephemeral and model_reasoning_effort=max (and NO --add-dir) to codex" "$(cat "$PR_REPO/.tmp/review-codex.md")" "codex_effort=max ephemeral=yes"
+
+flags_codex_out="$(cd "$PR_REPO" && PATH="$ISO_FLAGS_PATH" "$PEER_REVIEW" --exclude codex --effort high --add-dir "$SIBLING_A" --add-dir "$SIBLING_B" "$PROMPT_FILE" 2>"$flags_logs/codex.err")"
+assert_contains "peer-review live run maps --effort high to gemini-4-neon-high for agy" "$flags_codex_out" "model=gemini-4-neon-high"
+assert_contains "peer-review live run passes both --add-dir paths (incl. spaces) and mapped model to agy" "$(cat "$PR_REPO/.tmp/review-agy.md")" "agy_model=gemini-4-neon-high dir_count=2 dir1=${SIBLING_A_REAL} dir2=${SIBLING_B_REAL}"
+
 # ---------------------------------------------------------------------------
-# 6. Infinite recursion guard in hooks/session-start
+# 6. Infinite recursion guard & skill discoverability in hooks/session-start
 # ---------------------------------------------------------------------------
 subagent_hook_out="$(env -i PATH="$PATH" SUPERPOWERS_SUBAGENT=1 CLAUDE_PLUGIN_ROOT="$REPO_ROOT" bash "$SESSION_START")"
 if [[ -z "$subagent_hook_out" ]]; then
@@ -699,6 +877,22 @@ if [[ -z "$subagent_hook_out" ]]; then
 else
   fail "hooks/session-start leaked output when SUPERPOWERS_SUBAGENT=1: $subagent_hook_out"
 fi
+
+normal_hook_out="$(env -i PATH="$PATH" CLAUDE_PLUGIN_ROOT="$REPO_ROOT" bash "$SESSION_START")"
+assert_contains "hooks/session-start injects peer-review.sh pointer via using-superpowers" "$normal_hook_out" "scripts/peer-review.sh"
+assert_contains "hooks/session-start injects config/models.json pointer via using-superpowers" "$normal_hook_out" "config/models.json"
+
+for skill_file in \
+  "$REPO_ROOT/skills/using-superpowers/SKILL.md" \
+  "$REPO_ROOT/skills/brainstorming/SKILL.md" \
+  "$REPO_ROOT/skills/writing-plans/SKILL.md" \
+  "$REPO_ROOT/skills/requesting-code-review/SKILL.md"; do
+  skill_rel="${skill_file#"$REPO_ROOT"/}"
+  skill_text="$(cat "$skill_file")"
+  assert_contains "$skill_rel references scripts/peer-review.sh" "$skill_text" "scripts/peer-review.sh"
+  assert_contains "$skill_rel references config/models.json" "$skill_text" "config/models.json"
+  assert_contains "$skill_rel specifies running peer-review.sh by its absolute path" "$skill_text" "by its absolute path"
+done
 
 if (( FAILURES > 0 )); then
   printf 'STATUS: FAILED (%d failure(s))\n' "$FAILURES" >&2

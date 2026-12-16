@@ -303,6 +303,14 @@ calls you made so they can check those while reading. That's the only
 round of questions the check produces. Without a subagent tool, read the
 document as that builder yourself.
 
+**Multi-harness spec/builder review:** For any multi-harness builder check,
+design-spec review, or request from your human partner to review the spec
+with Codex, Claude, or Antigravity, use `<plugin-root>/scripts/peer-review.sh`
+by its absolute path from the working tree with `<plugin-root>/config/models.json`
+(`<plugin-root>` is `../../` from this `SKILL.md`) — passing `--effort <level>`
+and repeatable `--add-dir <dir>` for sibling repos when needed — instead of
+invoking `claude`, `codex`, or `agy` manually.
+
 <HARD-GATE>
 Nothing gets built until your human partner approves the design: the
 change itself when you showed it whole, the short design doc for a small

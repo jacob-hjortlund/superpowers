@@ -21,7 +21,8 @@ const __dirname = path.dirname(__filename);
 const TIERS = ['fast', 'standard', 'deep', 'review'];
 const INFER_TIER_ORDER = ['deep', 'standard', 'fast', 'review'];
 const KNOWN_HARNESSES = ['agy', 'claude', 'codex'];
-const VALID_EFFORTS = new Set(['none', 'low', 'medium', 'high', 'xhigh', 'max']);
+const EFFORT_ORDER = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
+const VALID_EFFORTS = new Set(EFFORT_ORDER);
 
 function die(message, code = 1) {
   process.stderr.write(`error: ${message}\n`);
@@ -325,6 +326,63 @@ function walkFallbackModels(startModel, fallbackMap) {
   return result;
 }
 
+function resolveModelEncodedEffort(harnessName, acctObj, baseModel, requestedEffort) {
+  const match = baseModel.match(/^(.+)-(none|low|medium|high|xhigh|max)$/);
+  if (!match) {
+    process.stderr.write(
+      `note: ${harnessName} model '${baseModel}' does not encode an effort suffix; keeping '${baseModel}' for --effort ${requestedEffort}\n`
+    );
+    return baseModel;
+  }
+
+  const prefix = match[1];
+  const known = accountKnownModels(acctObj);
+  const exactCandidate = `${prefix}-${requestedEffort}`;
+  if (known.has(exactCandidate)) {
+    return exactCandidate;
+  }
+
+  const availableLevels = EFFORT_ORDER.filter((lvl) => known.has(`${prefix}-${lvl}`));
+  if (availableLevels.length === 0) {
+    process.stderr.write(
+      `note: ${harnessName} encodes effort in model name; no alternate variants for '${prefix}', keeping '${baseModel}' for --effort ${requestedEffort}\n`
+    );
+    return baseModel;
+  }
+
+  const reqIdx = EFFORT_ORDER.indexOf(requestedEffort);
+  const minLvl = availableLevels[0];
+  const maxLvl = availableLevels[availableLevels.length - 1];
+  const minIdx = EFFORT_ORDER.indexOf(minLvl);
+  const maxIdx = EFFORT_ORDER.indexOf(maxLvl);
+
+  let chosen;
+  let qualifier;
+  if (reqIdx > maxIdx) {
+    chosen = maxLvl;
+    qualifier = 'highest';
+  } else if (reqIdx < minIdx) {
+    chosen = minLvl;
+    qualifier = 'lowest';
+  } else {
+    chosen = availableLevels.reduce((best, lvl) => {
+      const bestDist = Math.abs(EFFORT_ORDER.indexOf(best) - reqIdx);
+      const curDist = Math.abs(EFFORT_ORDER.indexOf(lvl) - reqIdx);
+      if (curDist < bestDist || (curDist === bestDist && EFFORT_ORDER.indexOf(lvl) > EFFORT_ORDER.indexOf(best))) {
+        return lvl;
+      }
+      return best;
+    }, availableLevels[0]);
+    qualifier = 'nearest';
+  }
+
+  const resolved = `${prefix}-${chosen}`;
+  process.stderr.write(
+    `note: ${harnessName} encodes effort in model name; using ${qualifier} configured variant '${resolved}' for --effort ${requestedEffort}\n`
+  );
+  return resolved;
+}
+
 function appendAccountAttempts(attempts, seenKeys, opts) {
   const {
     harnessName,
@@ -337,13 +395,24 @@ function appendAccountAttempts(attempts, seenKeys, opts) {
     primaryReason,
     strictModel,
     noFallback,
+    effortOverride = null,
   } = opts;
 
   const targetTier = isTier ? tierOrModel : fallbackTier;
-  const primaryModel = (isPrimaryAccount && !isTier)
+  const hasExplicitEffort = Object.keys(acctObj.effort).length > 0;
+  let primaryModel = (isPrimaryAccount && !isTier)
     ? tierOrModel
     : acctObj.models[targetTier];
-  const primaryEffort = acctObj.effort[targetTier] || (Object.keys(acctObj.effort).length > 0 ? 'high' : '');
+  let primaryEffort = acctObj.effort[targetTier] || (hasExplicitEffort ? 'high' : '');
+
+  if (effortOverride) {
+    if (hasExplicitEffort) {
+      primaryEffort = effortOverride;
+    } else {
+      primaryModel = resolveModelEncodedEffort(harnessName, acctObj, primaryModel, effortOverride);
+      primaryEffort = '';
+    }
+  }
 
   const pushUnique = (model, effort, reason) => {
     const key = `${harnessName}|${acctObj.account}|${model}|${effort}`;
@@ -365,8 +434,8 @@ function appendAccountAttempts(attempts, seenKeys, opts) {
 
   if (!noFallback && !strictModel) {
     for (const fbModel of walkFallbackModels(primaryModel, acctObj.fallback_models)) {
-      const fbEffort = Object.keys(acctObj.effort).length > 0
-        ? (acctObj.effort.standard || 'high')
+      const fbEffort = hasExplicitEffort
+        ? (effortOverride || acctObj.effort.standard || 'high')
         : '';
       pushUnique(fbModel, fbEffort, 'model-fallback');
     }
@@ -384,6 +453,7 @@ function buildHarnessAttempts(attempts, seenKeys, config, opts) {
     noFallback,
     strictAccount,
     strictModel,
+    effortOverride = null,
   } = opts;
 
   const harnessEntry = config.harnesses[harnessName];
@@ -410,6 +480,7 @@ function buildHarnessAttempts(attempts, seenKeys, config, opts) {
     primaryReason: isPrimaryHarness ? 'primary' : 'harness-fallback',
     strictModel,
     noFallback,
+    effortOverride,
   });
 
   if (harnessEntry.accounts && !noFallback && !strictAccount) {
@@ -431,6 +502,7 @@ function buildHarnessAttempts(attempts, seenKeys, config, opts) {
         primaryReason: isPrimaryHarness ? 'account-fallback' : 'harness-fallback',
         strictModel,
         noFallback,
+        effortOverride,
       });
     }
   }
@@ -552,6 +624,7 @@ function cmdPlanWorker(config, args) {
 
 function cmdPlanPeer(config, args) {
   let explicitAccount = null;
+  let effortOverride = null;
   let noFallback = false;
   let strictAccount = false;
   let strictModel = false;
@@ -563,6 +636,14 @@ function cmdPlanPeer(config, args) {
     if (arg === '--account') {
       explicitAccount = args[++i];
       if (!explicitAccount) die('--account requires a value', 2);
+    } else if (arg === '--effort') {
+      if (i + 1 >= args.length) {
+        die(`--effort requires a value (expected one of: ${EFFORT_ORDER.join(', ')})`, 2);
+      }
+      effortOverride = args[++i];
+      if (!VALID_EFFORTS.has(effortOverride)) {
+        die(`invalid --effort '${effortOverride}' (expected one of: ${EFFORT_ORDER.join(', ')})`, 2);
+      }
     } else if (arg === '--no-fallback') {
       noFallback = true;
     } else if (arg === '--strict-account') {
@@ -580,7 +661,7 @@ function cmdPlanPeer(config, args) {
   }
 
   if (positional.length !== 1) {
-    die('usage: model-registry.mjs plan-peer <harness[@account]> [--account <acct>] [--no-fallback] [--strict-account] [--strict-model] [--format tsv|json]', 2);
+    die('usage: model-registry.mjs plan-peer <harness[@account]> [--account <acct>] [--effort <level>] [--no-fallback] [--strict-account] [--strict-model] [--format tsv|json]', 2);
   }
 
   const { harness, inlineAccount } = parseHarnessSpec(positional[0]);
@@ -600,6 +681,7 @@ function cmdPlanPeer(config, args) {
     noFallback,
     strictAccount,
     strictModel,
+    effortOverride,
   });
 
   if (!installed) {
@@ -799,7 +881,7 @@ function main() {
       '  model-registry.mjs peers <exclude-harness>\n' +
       '  model-registry.mjs route <profile> [--self <agy|claude|codex>] [--format tsv|json]\n' +
       '  model-registry.mjs plan-worker <harness[@account]> <tier-or-model> [--account <acct>] [--no-fallback] [--strict-account] [--strict-model] [--format tsv|json]\n' +
-      '  model-registry.mjs plan-peer <harness[@account]> [--account <acct>] [--no-fallback] [--strict-account] [--strict-model] [--format tsv|json]\n'
+      '  model-registry.mjs plan-peer <harness[@account]> [--account <acct>] [--effort <level>] [--no-fallback] [--strict-account] [--strict-model] [--format tsv|json]\n'
     );
     process.exit(0);
   }
